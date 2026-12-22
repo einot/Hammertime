@@ -214,6 +214,44 @@ class TestLoad:
         with pytest.raises(ConfigurationError):
             load(_write(tmp_path, doc))
 
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [
+            ("config_version", 0),
+            ("window_seconds", 0),
+            ("bucket_seconds", 0),
+            ("hot_threshold", 0),
+            ("cold_threshold", -1),
+            ("minimum_hot_ips", 0),
+            ("allowed_lateness_seconds", -1),
+            ("state_retention_seconds", 0),
+            ("minimum_hot_ratio", -0.1),
+            ("minimum_hot_ratio", 1.1),
+            ("weight_max", 999),
+            ("weight_max", 1000001),
+        ],
+    )
+    def test_loader_rejects_schema_range_violations(
+        self, tmp_path: Path, key: str, value: int | float
+    ) -> None:
+        doc = dict(VALID_DOC, **{key: value})
+        with pytest.raises(ConfigurationError, match=key):
+            load(_write(tmp_path, doc))
+
+    def test_zero_bucket_seconds_surfaces_as_configuration_error(self, tmp_path: Path) -> None:
+        # Before the range check this reached DetectionConfig.__post_init__,
+        # where window_seconds % bucket_seconds raised ZeroDivisionError.
+        doc = dict(VALID_DOC, bucket_seconds=0)
+        with pytest.raises(ConfigurationError, match="bucket_seconds"):
+            load(_write(tmp_path, doc))
+
+    def test_non_numeric_minimum_hot_ratio_surfaces_as_configuration_error(
+        self, tmp_path: Path
+    ) -> None:
+        doc = dict(VALID_DOC, minimum_hot_ratio="0.5")
+        with pytest.raises(ConfigurationError, match="minimum_hot_ratio"):
+            load(_write(tmp_path, doc))
+
 
 class TestWatch:
     def test_yields_initial_config_then_a_change(self, tmp_path: Path) -> None:

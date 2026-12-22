@@ -33,6 +33,38 @@ _KNOWN_KEYS = frozenset({f.name for f in dataclasses.fields(DetectionConfig)})
 # minimum_hot_ratio is a JSON number, not a JSON integer; weight_function is
 # a JSON string (an enum member), validated separately below.
 _INTEGER_KEYS = _KNOWN_KEYS - {"minimum_hot_ratio", "weight_function"}
+# Numeric bounds mirrored from schemas/detection_config.v1.json's
+# minimum/maximum; an out-of-range value must fail here as ConfigurationError
+# rather than reach DetectionConfig.__post_init__ (which e.g. divides by
+# bucket_seconds).
+_INTEGER_BOUNDS: dict[str, tuple[int | None, int | None]] = {
+    "config_version": (1, None),
+    "window_seconds": (1, None),
+    "bucket_seconds": (1, None),
+    "hot_threshold": (1, None),
+    "cold_threshold": (0, None),
+    "minimum_hot_ips": (1, None),
+    "allowed_lateness_seconds": (0, None),
+    "state_retention_seconds": (1, None),
+    "weight_max": (1000, 1_000_000),
+}
+_NUMBER_BOUNDS: dict[str, tuple[float | None, float | None]] = {
+    "minimum_hot_ratio": (0, 1),
+}
+
+
+def _out_of_range(value: float, minimum: float | None, maximum: float | None) -> bool:
+    return (minimum is not None and value < minimum) or (maximum is not None and value > maximum)
+
+
+def _range_text(minimum: float | None, maximum: float | None) -> str:
+    if minimum is not None and maximum is not None:
+        return f"between {minimum} and {maximum}"
+    if minimum is not None:
+        return f">= {minimum}"
+    if maximum is not None:
+        return f"<= {maximum}"
+    return "in range"
 
 
 def _validate_document(data: Any) -> dict[str, Any]:
@@ -57,6 +89,24 @@ def _validate_document(data: Any) -> dict[str, Any]:
         # bool is a subclass of int in Python; the schema means a real integer.
         if isinstance(value, bool) or not isinstance(value, int):
             raise ConfigurationError(f"detection config field {key!r} must be an integer")
+        minimum, maximum = _INTEGER_BOUNDS.get(key, (None, None))
+        if _out_of_range(value, minimum, maximum):
+            raise ConfigurationError(
+                f"detection config field {key!r} must be {_range_text(minimum, maximum)}, "
+                f"got {value}"
+            )
+
+    for key, (minimum, maximum) in _NUMBER_BOUNDS.items():
+        if key not in data:
+            continue
+        value = data[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ConfigurationError(f"detection config field {key!r} must be a number")
+        if _out_of_range(value, minimum, maximum):
+            raise ConfigurationError(
+                f"detection config field {key!r} must be {_range_text(minimum, maximum)}, "
+                f"got {value}"
+            )
 
     if "weight_function" in data:
         weight_function = data["weight_function"]
